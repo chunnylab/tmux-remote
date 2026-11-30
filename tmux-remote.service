@@ -1,0 +1,14 @@
+[Unit]
+Description=tmux-remote (read and type into local tmux sessions from Telegram)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/tmux-remote
+Restart=on-failure
+RestartSec=5
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target
