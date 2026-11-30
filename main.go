@@ -33,12 +33,16 @@ type Config struct {
 }
 
 type App struct {
-	cfg    *Config
-	client *http.Client
-	unlock *unlockState
+	cfg     *Config
+	client  *http.Client
+	unlock  *unlockState
+	watcher *watcher
 
-	// tmux runs one tmux command and returns its output. Tests replace it.
+	// tmux runs one tmux command and returns its output. send and edit talk to
+	// one Telegram chat; send returns the message ID. Tests replace all three.
 	tmux func(ctx context.Context, argv ...string) (string, error)
+	send func(ctx context.Context, chatID int64, text string) (int64, error)
+	edit func(ctx context.Context, chatID, messageID int64, text string) error
 }
 
 func loadEnvFile(path string) {
@@ -128,11 +132,13 @@ func main() {
 	}
 
 	app := &App{
-		cfg:    cfg,
-		client: &http.Client{Timeout: 45 * time.Second},
-		unlock: &unlockState{secret: cfg.TOTPSecret},
-		tmux:   tmuxOut,
+		cfg:     cfg,
+		client:  &http.Client{Timeout: 45 * time.Second},
+		unlock:  &unlockState{secret: cfg.TOTPSecret},
+		watcher: &watcher{},
+		tmux:    tmuxOut,
 	}
+	app.send, app.edit = app.telegramSend, app.telegramEdit
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -190,11 +196,28 @@ func (a *App) tgAPI(ctx context.Context, method string, payload any) ([]byte, er
 	return data, nil
 }
 
-func (a *App) sendMessage(ctx context.Context, chatID int64, text string) error {
-	_, err := a.tgAPI(ctx, "sendMessage", map[string]any{"chat_id": chatID, "text": text})
+func (a *App) telegramSend(ctx context.Context, chatID int64, text string) (int64, error) {
+	data, err := a.tgAPI(ctx, "sendMessage", map[string]any{"chat_id": chatID, "text": text})
 	if err != nil {
-		log.Printf("sendMessage error: %v", err)
+		return 0, err
 	}
+	var resp struct {
+		Result struct {
+			MessageID int64 `json:"message_id"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return 0, err
+	}
+	return resp.Result.MessageID, nil
+}
+
+func (a *App) telegramEdit(ctx context.Context, chatID, messageID int64, text string) error {
+	_, err := a.tgAPI(ctx, "editMessageText", map[string]any{
+		"chat_id":    chatID,
+		"message_id": messageID,
+		"text":       text,
+	})
 	return err
 }
 
@@ -242,7 +265,7 @@ func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 
 	if len(a.cfg.AllowedChatIDs) == 0 {
 		if text == "/whoami" {
-			a.sendMessage(ctx, chatID, fmt.Sprintf("Chat ID ของคุณคือ: %d\nนำค่านี้ไปใส่ใน TELEGRAM_ALLOWED_CHAT_IDS ใน %s แล้วรีสตาร์ท tmux-remote", chatID, envPath))
+			a.reply(ctx, chatID, fmt.Sprintf("Chat ID ของคุณคือ: %d\nนำค่านี้ไปใส่ใน TELEGRAM_ALLOWED_CHAT_IDS ใน %s แล้วรีสตาร์ท tmux-remote", chatID, envPath))
 		}
 		return
 	}
@@ -252,8 +275,15 @@ func (a *App) onTelegramMessage(ctx context.Context, msg *tgMessage) {
 	}
 
 	log.Printf("command chat_id=%d %s", chatID, commandName(text))
-	if reply := a.handleCommand(ctx, text); reply != "" {
-		a.sendMessage(ctx, chatID, reply)
+	if reply := a.handleCommand(ctx, chatID, text); reply != "" {
+		a.reply(ctx, chatID, reply)
+	}
+}
+
+// reply sends one message and logs a failure instead of returning it.
+func (a *App) reply(ctx context.Context, chatID int64, text string) {
+	if _, err := a.send(ctx, chatID, text); err != nil {
+		log.Printf("sendMessage error: %v", err)
 	}
 }
 
@@ -262,7 +292,7 @@ func commandName(text string) string {
 	return strings.SplitN(text, " ", 2)[0]
 }
 
-func (a *App) handleCommand(ctx context.Context, text string) string {
+func (a *App) handleCommand(ctx context.Context, chatID int64, text string) string {
 	cmd, arg, _ := strings.Cut(text, " ")
 	switch cmd {
 	case "/help", "/start":
@@ -273,6 +303,14 @@ func (a *App) handleCommand(ctx context.Context, text string) string {
 		return a.tail(ctx, arg)
 	case "/say":
 		return a.say(ctx, arg)
+	case "/watch":
+		if err := a.watch(ctx, chatID, arg); err != nil {
+			return err.Error()
+		}
+		return ""
+	case "/stop":
+		a.watcher.stop()
+		return "หยุดดูแล้ว"
 	case "/unlock":
 		return a.unlock.tryUnlock(arg, time.Now(), a.cfg.UnlockMinutes)
 	case "/lock":
@@ -286,6 +324,8 @@ func (a *App) help() string {
 	return "คำสั่งของ tmux-remote:\n" +
 		"/ls - แสดง tmux session ทั้งหมด\n" +
 		"/tail <session> [จำนวนบรรทัด 1-300] - อ่านจอของ session นั้น (ค่าเริ่มต้น 80)\n" +
+		"/watch <session> - ดูจอของ session นั้นแบบอัปเดตต่อเนื่อง\n" +
+		"/stop - หยุดดู\n" +
 		"/say <session> <ข้อความ> - พิมพ์ข้อความลงใน session นั้นแล้ว Enter\n" +
 		fmt.Sprintf("  พิมพ์ลง %s ได้เลย ส่วน terminal หรือโปรแกรมอื่นต้องปลดล็อกก่อน\n", strings.Join(programs(a.cfg.AgentPrograms), ", ")) +
 		fmt.Sprintf("/unlock <รหัส 6 หลักจาก authenticator> - อนุญาตให้พิมพ์ลง terminal ได้ %d นาที\n", a.cfg.UnlockMinutes) +
