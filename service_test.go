@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -56,7 +57,7 @@ func TestHandleClaimsOnlyItsOwnCommands(t *testing.T) {
 
 	// Text that is not a command of this package must fall through to the host.
 	for _, text := range []string{"archive เมลโปรโมชัน", "/brief", "/status", "/logs", "/stopx", "/sayx a440 hi"} {
-		if reply, handled := s.Handle(ctx, 1, text); handled || reply != "" {
+		if reply, handled := s.Handle(ctx, 1, 0, text); handled || reply != "" {
 			t.Fatalf("%q: must not be claimed, got %q %v", text, reply, handled)
 		}
 	}
@@ -65,7 +66,7 @@ func TestHandleClaimsOnlyItsOwnCommands(t *testing.T) {
 	}
 
 	for _, text := range []string{"/ls", "/tail", "/tail x", "/watch", "/watch x", "/stop", "/say", "/say x hi", "/unlock", "/unlock 123456", "/lock"} {
-		reply, handled := s.Handle(ctx, 1, text)
+		reply, handled := s.Handle(ctx, 1, 0, text)
 		if !handled || reply == "" {
 			t.Fatalf("%q: must be claimed with a reply, got %q %v", text, reply, handled)
 		}
@@ -83,7 +84,65 @@ func TestHelpPointsToTheStreamTopic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(s.Help(), "topic \"monitor\"") {
+	if !strings.Contains(s.Help(), "จะเข้า session ที่ดูอยู่") {
 		t.Fatalf("help: %q", s.Help())
 	}
+}
+
+func TestBoundTopicTypesIntoItsSession(t *testing.T) {
+	var mu sync.Mutex
+	var calls [][]string
+	s := &Service{
+		agents: map[string]bool{"claude": true}, cfg: Config{UnlockMinutes: 10},
+		Tmux: func(ctx context.Context, argv ...string) (string, error) {
+			mu.Lock()
+			calls = append(calls, argv)
+			mu.Unlock()
+			if argv[0] == "display" {
+				return "claude\n", nil
+			}
+			return "", nil
+		},
+		unlock:  &unlockState{},
+		watcher: &watcher{},
+		tg:      refusingTelegram{},
+	}
+	// The watch loop records tmux calls too, so reads take the lock and start from zero.
+	typedSince := func() (out []string) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range calls {
+			if c[0] == "send-keys" && c[3] == "-l" {
+				out = append(out, c[len(c)-1])
+			}
+		}
+		calls = nil
+		return out
+	}
+	ctx := context.Background()
+	if reply, handled := s.Handle(ctx, 1, 20978, "/watch hermes"); !handled || reply != "" {
+		t.Fatalf("/watch: got %q %v", reply, handled)
+	}
+
+	// Plain text and a session-less /say in the bound topic both go to hermes,
+	// and nothing is echoed back into the topic that shows the screen.
+	for text, want := range map[string]string{"สวัสดี": "สวัสดี", "/say ลองใหม่": "ลองใหม่", "/say notion คำสั่งเดิม": "คำสั่งเดิม"} {
+		typedSince()
+		if reply, handled := s.Handle(ctx, 1, 20978, text); !handled || reply != "" {
+			t.Fatalf("%q: got %q %v", text, reply, handled)
+		}
+		if got := typedSince(); len(got) != 1 || got[0] != want {
+			t.Fatalf("%q: typed %q, want %q", text, got, want)
+		}
+	}
+	// Outside the binding nothing changes: the host still gets these.
+	for _, text := range []string{"สวัสดี", "/brief"} {
+		if reply, handled := s.Handle(ctx, 1, 0, text); handled || reply != "" {
+			t.Fatalf("main conversation %q: must fall through to the host, got %q %v", text, reply, handled)
+		}
+	}
+	if reply, handled := s.Handle(ctx, 1, 20978, "/brief"); handled || reply != "" {
+		t.Fatalf("a command of the host must stay with the host, got %q %v", reply, handled)
+	}
+	s.watcher.stop()
 }

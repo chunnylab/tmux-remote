@@ -93,13 +93,17 @@ func (w *watcher) stop() {
 }
 
 // watch streams a pane into one Telegram message that is edited in place.
-func (s *Service) watch(ctx context.Context, chatID int64, arg string) error {
+func (s *Service) watch(ctx context.Context, chatID, threadID int64, arg string) error {
 	name := strings.TrimSpace(arg)
 	if !tmuxSessionRe.MatchString(name) {
 		return errors.New("ใช้แบบนี้: /watch <session>")
 	}
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return err
+	}
+	// Text typed where the screen is shown belongs to this session from now on.
+	if topic := s.cfg.StreamTopicID; topic != 0 || threadID != 0 {
+		s.bind(max(topic, threadID), name)
 	}
 	log.Printf("/watch session=%s", name)
 	s.watcher.start(ctx, func(ctx context.Context) { s.runWatch(ctx, chatID, name) })

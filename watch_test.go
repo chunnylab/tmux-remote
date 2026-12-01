@@ -165,10 +165,10 @@ func TestWatchRejectsBadSession(t *testing.T) {
 	s := &Service{Tmux: func(_ context.Context, argv ...string) (string, error) {
 		return "", fmt.Errorf("tmux error: can't find session: a4")
 	}}
-	if err := s.watch(context.Background(), 1, "a440.x"); err == nil || !strings.Contains(err.Error(), "/watch <session>") {
+	if err := s.watch(context.Background(), 1, 0, "a440.x"); err == nil || !strings.Contains(err.Error(), "/watch <session>") {
 		t.Fatalf("malformed name: got %v", err)
 	}
-	if err := s.watch(context.Background(), 1, "a4"); err == nil || !strings.Contains(err.Error(), "can't find session") {
+	if err := s.watch(context.Background(), 1, 0, "a4"); err == nil || !strings.Contains(err.Error(), "can't find session") {
 		t.Fatalf("missing session: got %v", err)
 	}
 }

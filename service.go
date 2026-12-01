@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +33,7 @@ type Config struct {
 	// TOTPSecret is the Base32 key of the user's authenticator. Empty disables /unlock.
 	TOTPSecret string
 	// StreamTopicID is the topic /watch posts into. Zero means the main conversation.
+	// A topic that shows a screen takes plain text as input for that session.
 	StreamTopicID int64
 }
 
@@ -42,6 +44,9 @@ type Service struct {
 	tg      Telegram
 	unlock  *unlockState
 	watcher *watcher
+
+	mu    sync.Mutex
+	bound map[int64]string // topic -> the session /watch last showed there
 
 	// Tmux runs one tmux command and returns its output. Tests replace it.
 	Tmux func(ctx context.Context, argv ...string) (string, error)
@@ -74,22 +79,36 @@ func New(cfg Config, tg Telegram) (*Service, error) {
 		agents:  agents,
 		tg:      tg,
 		unlock:  &unlockState{secret: secret},
+		bound:   map[int64]string{},
 		watcher: &watcher{},
 		Tmux:    TmuxOut,
 	}, nil
 }
 
-// Handle runs one command and returns its reply. handled is false when the text
+// Handle runs one command and returns its reply. threadID is the topic the text
+// came from, or zero for the main conversation. handled is false when the text
 // is not one of this package's commands, so the host can pass the text on.
-func (s *Service) Handle(ctx context.Context, chatID int64, text string) (reply string, handled bool) {
-	cmd, arg, _ := strings.Cut(strings.TrimSpace(text), " ")
+func (s *Service) Handle(ctx context.Context, chatID, threadID int64, text string) (reply string, handled bool) {
+	text = strings.TrimSpace(text)
+	cmd, arg, _ := strings.Cut(text, " ")
+	session := s.binding(threadID)
+	switch {
+	// Inside a topic that /watch bound, typing goes to that session without
+	// naming it every time. Commands still start with a slash.
+	case session != "" && !strings.HasPrefix(text, "/"):
+		cmd, arg = "/say", session+" "+text
+	case cmd == "/say" && session != "":
+		if _, _, err := parseSay(arg); err != nil {
+			arg = session + " " + arg
+		}
+	}
 	switch cmd {
 	case "/ls":
 		return s.ls(ctx), true
 	case "/tail":
 		return s.tail(ctx, arg), true
 	case "/watch":
-		if err := s.watch(ctx, chatID, arg); err != nil {
+		if err := s.watch(ctx, chatID, threadID, arg); err != nil {
 			return err.Error(), true
 		}
 		return "", true
@@ -97,7 +116,8 @@ func (s *Service) Handle(ctx context.Context, chatID int64, text string) (reply 
 		s.watcher.stop()
 		return "หยุดดูแล้ว", true
 	case "/say":
-		return s.say(ctx, arg), true
+		// A bound topic shows the result on screen, so only errors are worth a reply.
+		return s.say(ctx, arg, session != ""), true
 	case "/unlock":
 		return s.unlock.tryUnlock(arg, time.Now(), s.cfg.UnlockMinutes), true
 	case "/lock":
@@ -107,12 +127,28 @@ func (s *Service) Handle(ctx context.Context, chatID int64, text string) (reply 
 	return "", false
 }
 
-// streamNote tells where /watch shows the screen when a topic is set up.
+// binding is the session /watch last bound to a topic, or "" when there is none.
+func (s *Service) binding(topic int64) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.bound[topic]
+}
+
+func (s *Service) bind(topic int64, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bound == nil {
+		s.bound = map[int64]string{}
+	}
+	s.bound[topic] = name
+}
+
+// streamNote tells where /watch shows the screen and where typing goes when a topic is set up.
 func streamNote(topicID int64) string {
 	if topicID == 0 {
 		return ""
 	}
-	return "\n\n/watch แสดงจอใน topic \"monitor\" เปิดจากแถบด้านข้างของแชท"
+	return "\n\nใน topic ที่ /watch แสดงจอ ข้อความที่ไม่ขึ้นต้นด้วย / และ /say ที่ไม่ระบุ session จะเข้า session ที่ดูอยู่"
 }
 
 // Help returns the command lines for the host's /help.

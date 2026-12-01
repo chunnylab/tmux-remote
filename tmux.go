@@ -75,7 +75,7 @@ func (s *Service) tail(ctx context.Context, arg string) string {
 
 // say types one line into a session and presses Enter. Agent programs can be
 // typed into freely; anything else, a plain shell above all, needs an unlock.
-func (s *Service) say(ctx context.Context, arg string) string {
+func (s *Service) say(ctx context.Context, arg string, quiet bool) string {
 	name, msg, err := parseSay(arg)
 	if err != nil {
 		return err.Error()
@@ -106,6 +106,9 @@ func (s *Service) say(ctx context.Context, arg string) string {
 		if _, err := s.Tmux(ctx, argv...); err != nil {
 			return err.Error()
 		}
+	}
+	if quiet {
+		return ""
 	}
 	return "ส่งแล้ว ดูผลด้วย /tail " + name
 }
