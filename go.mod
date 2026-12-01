@@ -1,3 +1,3 @@
-module tmux-remote
+module github.com/chunnylab/tmux-remote
 
 go 1.24

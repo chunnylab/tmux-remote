@@ -39,7 +39,7 @@ topic ที่แสดงจอจะผูกกับ session นั้น�
 ## ใช้ในโปรเจกต์อื่น
 
 ```go
-import tmuxremote "tmux-remote"
+import tmuxremote "github.com/chunnylab/tmux-remote"
 
 service, err := tmuxremote.New(tmuxremote.Config{
     AgentPrograms: []string{"claude", "agy"},
@@ -51,14 +51,11 @@ service, err := tmuxremote.New(tmuxremote.Config{
 
 ส่งทุกข้อความที่ได้รับเข้า `service.Handle(ctx, tmuxremote.Message{...})` พร้อม chat ID, topic ที่ข้อความมาจาก (0 ถ้าเป็นบทสนทนาหลัก), message ID และข้อความ ถ้าไม่มี message ID บอทจะลบข้อความไม่ได้ ค่าที่คืนมาเป็นข้อความตอบ และค่าบอกว่าเป็นคำสั่งของแพ็กเกจนี้หรือไม่ ถ้าไม่ใช่ host ส่งข้อความนั้นต่อได้ บรรทัดของ `/help` อยู่ใน `service.Help()`
 
-โมดูลนี้ยังไม่มีเวอร์ชันที่ปล่อย host ที่อยู่ข้างกันดึงด้วยบรรทัดนี้ใน `go.mod`
+ติดตั้งด้วย:
 
+```bash
+go get github.com/chunnylab/tmux-remote@latest
 ```
-require tmux-remote v0.0.0
-replace tmux-remote => ../tmux-remote
-```
-
-ถ้าย้ายโฟลเดอร์ ให้แก้ path ใน `replace`
 
 ## ทดสอบ
 
