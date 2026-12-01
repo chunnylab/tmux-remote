@@ -100,21 +100,36 @@ func retryAfter(err error) (int, bool) {
 type watcher struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	topic  int64 // the topic whose screen is on air, or zero
+	owner  any   // the watch that set topic, so an older one cannot clear it
 }
 
-func (w *watcher) start(parent context.Context, run func(ctx context.Context)) {
+func (w *watcher) start(parent context.Context, topic int64, run func(ctx context.Context)) {
 	ctx, cancel := context.WithCancel(parent)
 	w.mu.Lock()
 	old := w.cancel
-	w.cancel = cancel
+	w.owner, w.cancel, w.topic = new(int), cancel, topic
 	w.mu.Unlock()
 	if old != nil {
 		old()
 	}
+	owner := w.owner
 	go func() {
 		defer cancel()
 		run(ctx)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.owner == owner { // a newer watch has taken over otherwise
+			w.topic = 0
+		}
 	}()
+}
+
+// onAir reports whether a watch is showing a screen in the topic.
+func (w *watcher) onAir(topic int64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return topic != 0 && w.topic == topic
 }
 
 func (w *watcher) stop() {
@@ -122,7 +137,7 @@ func (w *watcher) stop() {
 	defer w.mu.Unlock()
 	if w.cancel != nil {
 		w.cancel()
-		w.cancel = nil
+		w.owner, w.cancel, w.topic = nil, nil, 0
 	}
 }
 
@@ -136,11 +151,12 @@ func (s *Service) watch(ctx context.Context, chatID, threadID int64, arg string)
 		return err
 	}
 	// Text typed where the screen is shown belongs to this session from now on.
-	if topic := s.cfg.StreamTopicID; topic != 0 || threadID != 0 {
-		s.bind(max(topic, threadID), name)
+	topic := max(s.cfg.StreamTopicID, threadID)
+	if topic != 0 {
+		s.bind(topic, name)
 	}
 	log.Printf("/watch session=%s", name)
-	s.watcher.start(ctx, func(ctx context.Context) { s.runWatch(ctx, chatID, name) })
+	s.watcher.start(ctx, topic, func(ctx context.Context) { s.runWatch(ctx, chatID, name) })
 	return nil
 }
 

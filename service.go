@@ -9,6 +9,7 @@ package tmuxremote
 import (
 	"context"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +23,8 @@ type Telegram interface {
 	Send(ctx context.Context, chatID, threadID int64, text string) (int64, error)
 	// Edit replaces the text of a message the bot sent.
 	Edit(ctx context.Context, chatID, messageID int64, text string) error
+	// Delete removes a message of the chat, one the user sent above all.
+	Delete(ctx context.Context, chatID, messageID int64) error
 }
 
 // Config is given by the host, usually from its .env.
@@ -33,7 +36,8 @@ type Config struct {
 	// TOTPSecret is the Base32 key of the user's authenticator. Empty disables /unlock.
 	TOTPSecret string
 	// StreamTopicID is the topic /watch posts into. Zero means the main conversation.
-	// A topic that shows a screen takes plain text as input for that session.
+	// While a screen shows in a topic, plain text there is typed into the session
+	// and the typed message is deleted, so the screen stays the last message.
 	StreamTopicID int64
 }
 
@@ -85,10 +89,31 @@ func New(cfg Config, tg Telegram) (*Service, error) {
 	}, nil
 }
 
-// Handle runs one command and returns its reply. threadID is the topic the text
-// came from, or zero for the main conversation. handled is false when the text
+// Message is one text message the host received from the chat.
+type Message struct {
+	ChatID int64
+	// TopicID is the topic the message came from. Zero is the main conversation.
+	TopicID int64
+	// ID is the message ID Telegram gave it, or zero when it cannot be deleted.
+	ID   int64
+	Text string
+}
+
+// Handle runs one command and returns its reply. handled is false when the text
 // is not one of this package's commands, so the host can pass the text on.
-func (s *Service) Handle(ctx context.Context, chatID, threadID int64, text string) (reply string, handled bool) {
+func (s *Service) Handle(ctx context.Context, m Message) (reply string, handled bool) {
+	reply, handled = s.command(ctx, m.ChatID, m.TopicID, m.Text, s.watcher.onAir(m.TopicID))
+	// While a screen shows in a topic it stays the last message: what the user
+	// typed there is on the pane already, so it would only push the screen up.
+	if handled && m.ID != 0 && s.watcher.onAir(m.TopicID) {
+		if err := s.tg.Delete(ctx, m.ChatID, m.ID); err != nil {
+			log.Printf("/delete message=%d error: %v", m.ID, err)
+		}
+	}
+	return
+}
+
+func (s *Service) command(ctx context.Context, chatID, threadID int64, text string, live bool) (reply string, handled bool) {
 	text = strings.TrimSpace(text)
 	cmd, arg, _ := strings.Cut(text, " ")
 	session := s.binding(threadID)
@@ -116,8 +141,8 @@ func (s *Service) Handle(ctx context.Context, chatID, threadID int64, text strin
 		s.watcher.stop()
 		return "หยุดดูแล้ว", true
 	case "/say":
-		// A bound topic shows the result on screen, so only errors are worth a reply.
-		return s.say(ctx, arg, session != ""), true
+		// A topic that shows the screen needs no confirmation: the result is on it.
+		return s.say(ctx, arg, live), true
 	case "/unlock":
 		return s.unlock.tryUnlock(arg, time.Now(), s.cfg.UnlockMinutes), true
 	case "/lock":
@@ -148,7 +173,7 @@ func streamNote(topicID int64) string {
 	if topicID == 0 {
 		return ""
 	}
-	return "\n\nใน topic ที่ /watch แสดงจอ ข้อความที่ไม่ขึ้นต้นด้วย / และ /say ที่ไม่ระบุ session จะเข้า session ที่ดูอยู่"
+	return "\n\nใน topic ที่ /watch แสดงจอ ข้อความที่ไม่ขึ้นต้นด้วย / และ /say ที่ไม่ระบุ session จะเข้า session ที่ดูอยู่ และบอทจะลบข้อความที่พิมพ์เพื่อให้จออยู่ล่างสุด"
 }
 
 // Help returns the command lines for the host's /help.

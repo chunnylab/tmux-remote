@@ -32,6 +32,8 @@ func (tg listTelegram) Edit(_ context.Context, _, id int64, text string) error {
 	return nil
 }
 
+func (listTelegram) Delete(context.Context, int64, int64) error { return nil }
+
 // rateLimitedTelegram answers the first `left` edits with Telegram's 429 body.
 type rateLimitedTelegram struct {
 	listTelegram
@@ -149,6 +151,8 @@ func (tg chanTelegram) Edit(_ context.Context, _, id int64, text string) error {
 	return nil
 }
 
+func (chanTelegram) Delete(context.Context, int64, int64) error { return nil }
+
 func TestPace(t *testing.T) {
 	for _, tc := range []struct{ interval, since, want time.Duration }{
 		{2 * time.Second, 0, 3 * time.Second},                // just limited
@@ -201,6 +205,8 @@ func (tg channelTelegram) Edit(_ context.Context, _, _ int64, text string) error
 	return nil
 }
 
+func (channelTelegram) Delete(context.Context, int64, int64) error { return nil }
+
 func TestWatchStopEndsTheStream(t *testing.T) {
 	fastWatch(t)
 	n := 0
@@ -214,7 +220,7 @@ func TestWatchStopEndsTheStream(t *testing.T) {
 		},
 	}
 	done := make(chan struct{})
-	s.watcher.start(context.Background(), func(ctx context.Context) {
+	s.watcher.start(context.Background(), 0, func(ctx context.Context) {
 		defer close(done)
 		s.runWatch(ctx, 1, "a440")
 	})
