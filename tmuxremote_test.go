@@ -1,4 +1,4 @@
-package main
+package tmuxremote
 
 import (
 	"context"
@@ -85,8 +85,8 @@ func TestSayGuardAndSequence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		run, calls := fakeTmux(tc.prog)
-		a := &App{cfg: &Config{AgentPrograms: agents, UnlockMinutes: 10}, tmux: run, unlock: tc.unlock}
-		reply := a.say(context.Background(), "main echo hi")
+		s := &Service{agents: agents, cfg: Config{UnlockMinutes: 10}, Tmux: run, unlock: tc.unlock}
+		reply := s.say(context.Background(), "main echo hi")
 		if tc.wantRefuse == "" && !strings.HasPrefix(reply, "ส่งแล้ว") {
 			t.Fatalf("%s: want sent, got %q", tc.name, reply)
 		}
@@ -124,8 +124,8 @@ func TestSayStopsWhenSessionIsMissing(t *testing.T) {
 		*calls = append(*calls, argv)
 		return "", errors.New("tmux error: can't find session: nope")
 	}
-	a := &App{cfg: &Config{AgentPrograms: map[string]bool{"claude": true}}, tmux: run, unlock: &unlockState{}}
-	reply := a.say(context.Background(), "nope hi")
+	s := &Service{agents: map[string]bool{"claude": true}, Tmux: run, unlock: &unlockState{}}
+	reply := s.say(context.Background(), "nope hi")
 	if !strings.Contains(reply, "can't find session") || len(*calls) != 1 {
 		t.Fatalf("got %q calls=%v", reply, *calls)
 	}

@@ -1,8 +1,8 @@
 # tmux-remote
 
-อ่านและพิมพ์ลง tmux session บนเครื่องนี้จาก Telegram เพื่อตามงานที่รันอยู่ใน Claude Code จากโทรศัพท์ โดยไม่ต้องเปิด SSH หรือ tmux บนโทรศัพท์
+แพ็กเกจ Go สำหรับอ่านและพิมพ์ลง tmux session ของเครื่องนี้ผ่าน Telegram เพื่อตามงานที่รันอยู่ใน Claude Code จากโทรศัพท์ โดยไม่ต้องเปิด SSH หรือ tmux บนโทรศัพท์
 
-บริการนี้เป็น Go ตัวเดียว ไม่มี dependency ภายนอก และใช้ได้กับโปรแกรมใดก็ตามที่รันอยู่ใน pane
+มันเป็นไลบรารี ไม่ใช่โปรแกรมที่รันเอง bot หนึ่งตัวมีได้โปรแกรมเดียวที่อ่านข้อความ hermes-agent จึงเป็นผู้รับข้อความจาก bot แล้วส่งคำสั่งต่อมาที่นี่ ไม่มี AI อยู่ในเส้นทาง คำสั่งแต่ละตัวเป็นขั้น tmux ตายตัว
 
 ## คำสั่ง
 
@@ -22,32 +22,39 @@
 
 ## ความปลอดภัย
 
-- **`/say` คือการพิมพ์บนคีย์บอร์ดของเครื่องนี้:** ใครคุมบัญชี Telegram ที่อยู่ใน allow-list ได้ คนนั้นสั่ง Claude Code ได้
-- **ด่านแรกคือ chat ID:** บริการตอบเฉพาะ chat ใน `TELEGRAM_ALLOWED_CHAT_IDS`
-- **terminal เปล่าต้องปลดล็อกก่อน:** `/say` พิมพ์ลงโปรแกรมที่อยู่ใน `SAY_AGENT_PROGRAMS` ได้เลย ส่วน pane อื่นต้องผ่าน `/unlock` ด้วยรหัสจาก authenticator app บนโทรศัพท์ รหัสเปลี่ยนทุก 30 วินาที และพิมพ์ผิด 5 ครั้งจะล็อก 10 นาที
-- **ข้อความผ่านเซิร์ฟเวอร์ Telegram:** ทั้งคำสั่งและเนื้อหาจอที่ `/tail` ส่งกลับไม่ได้เข้ารหัสแบบ end-to-end
-- **ทุกครั้งที่มี `/say` ถูกบันทึกลง journal:** ด้วย `journalctl --user -u tmux-remote`
+- **`/say` คือการพิมพ์บนคีย์บอร์ดของเครื่องนี้:** ใครคุมบัญชี Telegram ที่ host อนุญาตได้ คนนั้นสั่ง Claude Code ได้
+- **session ต้องตรงชื่อ:** `/say a4 ...` ไม่ผ่านไป session `a440` และ `/say` ออกจาก copy mode ของ pane ก่อนพิมพ์ เพราะ pane ที่อยู่ใน mode จะกลืนปุ่มที่พิมพ์
+- **terminal เปล่าต้องปลดล็อกก่อน:** `/say` พิมพ์ลงโปรแกรมใน `AgentPrograms` ได้เลย ส่วน pane อื่นต้องผ่าน `/unlock` ด้วยรหัสจาก authenticator app บนโทรศัพท์ รหัสเปลี่ยนทุก 30 วินาที และพิมพ์ผิด 5 ครั้งจะล็อก 10 นาที
+- **ทุกครั้งที่มี `/say` ถูกบันทึกลง journal ของ host:** ด้วย session, โปรแกรม และข้อความ
+- **host ต้องจำกัด chat:** แพ็กเกจนี้ไม่ตรวจว่าใครส่ง การอนุญาต chat ID เป็นหน้าที่ของ host
 
-ถ้าบัญชี Telegram ถูกแฮก ให้ตัด session ของคนรุกรานที่ Settings > Devices แล้วหยุดบริการด้วย `systemctl --user stop tmux-remote`
+## ใช้ในโปรเจกต์อื่น
 
-## ติดตั้ง
+```go
+import tmuxremote "tmux-remote"
 
-1. สร้าง bot ใหม่กับ @BotFather การใช้ bot ที่มีโปรแกรมอื่นอ่านข้อความอยู่แล้วจะทำให้ทั้งสองชนกัน
-2. คัดลอก `.env.example` ไปเป็น `~/.config/tmux-remote/.env` แล้วใส่ token ที่ได้
-3. เพิ่ม `TOTP_SECRET` ลง authenticator app ด้วยคำสั่งที่เขียนไว้ใน `.env.example`
-4. ติดตั้งและเปิดบริการ
-
-```bash
-go build -o ~/.local/bin/tmux-remote .
-cp tmux-remote.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now tmux-remote
+service, err := tmuxremote.New(tmuxremote.Config{
+    AgentPrograms: []string{"claude", "agy"},
+    UnlockMinutes: 10,
+    TOTPSecret:    os.Getenv("TOTP_SECRET"),
+}, host) // host ต้องมี Send และ Edit ตาม interface Telegram
 ```
 
-5. ถ้ายังไม่รู้ chat ID ของตัวเอง ให้เว้น `TELEGRAM_ALLOWED_CHAT_IDS` ว่างไว้ก่อน ส่ง `/whoami` แล้วนำค่าที่ได้ไปใส่ จากนั้น `systemctl --user restart tmux-remote`
+ส่งทุกข้อความที่ได้รับเข้า `service.Handle(ctx, chatID, text)` ค่าที่คืนมาเป็นข้อความตอบ และค่าบอกว่าเป็นคำสั่งของแพ็กเกจนี้หรือไม่ ถ้าไม่ใช่ host ส่งข้อความนั้นต่อได้ บรรทัดของ `/help` อยู่ใน `service.Help()`
+
+โมดูลนี้ยังไม่มีเวอร์ชันที่ปล่อย host ที่อยู่ข้างกันดึงด้วยบรรทัดนี้ใน `go.mod`
+
+```
+require tmux-remote v0.0.0
+replace tmux-remote => ../tmux-remote
+```
+
+ถ้าย้ายโฟลเดอร์ ให้แก้ path ใน `replace`
 
 ## ทดสอบ
 
 ```bash
-go test ./...
+go test -race ./...
 ```
+
+เทสต์ไม่ต้องใช้ tmux, Telegram หรือโทรศัพท์

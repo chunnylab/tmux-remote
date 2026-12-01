@@ -1,4 +1,4 @@
-package main
+package tmuxremote
 
 import (
 	"context"
@@ -48,25 +48,25 @@ func parseSay(arg string) (name, msg string, err error) {
 	return name, msg, nil
 }
 
-func (a *App) ls(ctx context.Context) string {
-	out, err := a.tmux(ctx, "list-panes", "-a", "-F", "#{session_name} | #{pane_current_command} | #{pane_current_path}")
+func (s *Service) ls(ctx context.Context) string {
+	out, err := s.Tmux(ctx, "list-panes", "-a", "-F", "#{session_name} | #{pane_current_command} | #{pane_current_path}")
 	if err != nil {
 		return err.Error()
 	}
 	return tidyPane(out, 3900)
 }
 
-func (a *App) tail(ctx context.Context, arg string) string {
+func (s *Service) tail(ctx context.Context, arg string) string {
 	name, lines, err := parseTail(arg)
 	if err != nil {
 		return err.Error()
 	}
 	// The leading has-session pins the name to an exact match, because a bare
 	// -t name also matches a prefix (e.g. "a4" would hit "a440").
-	if _, err := a.tmux(ctx, "has-session", "-t", "="+name); err != nil {
+	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return err.Error()
 	}
-	out, err := a.tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-"+strconv.Itoa(lines))
+	out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-"+strconv.Itoa(lines))
 	if err != nil {
 		return err.Error()
 	}
@@ -75,26 +75,26 @@ func (a *App) tail(ctx context.Context, arg string) string {
 
 // say types one line into a session and presses Enter. Agent programs can be
 // typed into freely; anything else, a plain shell above all, needs an unlock.
-func (a *App) say(ctx context.Context, arg string) string {
+func (s *Service) say(ctx context.Context, arg string) string {
 	name, msg, err := parseSay(arg)
 	if err != nil {
 		return err.Error()
 	}
 	// Each step stops on failure, so nothing is typed into an unverified pane.
-	if _, err := a.tmux(ctx, "has-session", "-t", "="+name); err != nil {
+	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return err.Error()
 	}
 	// The leading = pins the name to an exact match, because a bare -t name also
 	// matches a prefix (e.g. "a4" would hit "a440").
-	prog, err := a.tmux(ctx, "display", "-p", "-t", name, "#{pane_current_command}")
+	prog, err := s.Tmux(ctx, "display", "-p", "-t", name, "#{pane_current_command}")
 	if err != nil {
 		return err.Error()
 	}
 	prog = strings.TrimSpace(prog)
-	via, ok := a.unlock.authorize(prog, a.cfg.AgentPrograms, time.Now())
+	via, ok := s.unlock.authorize(prog, s.agents, time.Now())
 	log.Printf("/say session=%s program=%s via=%s allowed=%v text=%q", name, prog, via, ok, msg)
 	if !ok {
-		return fmt.Sprintf("ไม่ส่ง: session %s กำลังรัน %s อยู่ ต้องส่ง /unlock <รหัส 6 หลัก> ก่อน (ปลดล็อกครั้งละ %d นาที)", name, prog, a.cfg.UnlockMinutes)
+		return fmt.Sprintf("ไม่ส่ง: session %s กำลังรัน %s อยู่ ต้องส่ง /unlock <รหัส 6 หลัก> ก่อน (ปลดล็อกครั้งละ %d นาที)", name, prog, s.cfg.UnlockMinutes)
 	}
 	for _, argv := range [][]string{
 		// A pane in copy mode (mouse scroll) routes keys through its own key
@@ -103,7 +103,7 @@ func (a *App) say(ctx context.Context, arg string) string {
 		{"send-keys", "-t", name, "-l", "--", msg},
 		{"send-keys", "-t", name, "Enter"},
 	} {
-		if _, err := a.tmux(ctx, argv...); err != nil {
+		if _, err := s.Tmux(ctx, argv...); err != nil {
 			return err.Error()
 		}
 	}
@@ -111,7 +111,7 @@ func (a *App) say(ctx context.Context, arg string) string {
 }
 
 // tmuxOut runs one tmux command and returns its output, or tmux's own error text.
-func tmuxOut(ctx context.Context, argv ...string) (string, error) {
+func TmuxOut(ctx context.Context, argv ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tmux", argv...).Output()

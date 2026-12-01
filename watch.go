@@ -1,4 +1,4 @@
-package main
+package tmuxremote
 
 import (
 	"context"
@@ -55,23 +55,23 @@ func (w *watcher) stop() {
 }
 
 // watch streams a pane into one Telegram message that is edited in place.
-func (a *App) watch(ctx context.Context, chatID int64, arg string) error {
+func (s *Service) watch(ctx context.Context, chatID int64, arg string) error {
 	name := strings.TrimSpace(arg)
 	if !tmuxSessionRe.MatchString(name) {
 		return errors.New("ใช้แบบนี้: /watch <session>")
 	}
-	if _, err := a.tmux(ctx, "has-session", "-t", "="+name); err != nil {
+	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return err
 	}
 	log.Printf("/watch session=%s", name)
-	a.watcher.start(ctx, func(ctx context.Context) { a.runWatch(ctx, chatID, name) })
+	s.watcher.start(ctx, func(ctx context.Context) { s.runWatch(ctx, chatID, name) })
 	return nil
 }
 
-func (a *App) runWatch(ctx context.Context, chatID int64, name string) {
+func (s *Service) runWatch(ctx context.Context, chatID int64, name string) {
 	live, stopped := fmt.Sprintf(watchLiveHeader, name), fmt.Sprintf(watchStoppedHeader, name)
 	snapshot := func() (string, error) {
-		out, err := a.tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-40")
+		out, err := s.Tmux(ctx, "capture-pane", "-p", "-q", "-t", name, "-S", "-40")
 		if err != nil {
 			return "", err
 		}
@@ -81,17 +81,17 @@ func (a *App) runWatch(ctx context.Context, chatID int64, name string) {
 	started := time.Now()
 	screen, err := snapshot()
 	if err != nil {
-		a.send(ctx, chatID, err.Error())
+		s.tg.Send(ctx, chatID, err.Error())
 		return
 	}
-	messageID, err := a.send(ctx, chatID, live+screen)
+	messageID, err := s.tg.Send(ctx, chatID, live+screen)
 	if err != nil {
 		return
 	}
 	defer func() {
 		// ctx is cancelled by now, so the final edit needs its own. It marks the
 		// message as finished: nothing will change it again.
-		if err := a.edit(context.Background(), chatID, messageID, stopped+screen); err != nil {
+		if err := s.tg.Edit(context.Background(), chatID, messageID, stopped+screen); err != nil {
 			log.Printf("/watch final edit session=%s error: %v", name, err)
 		}
 	}()
@@ -110,7 +110,7 @@ func (a *App) runWatch(ctx context.Context, chatID int64, name string) {
 		}
 		next, err := snapshot()
 		if err == nil && next != screen {
-			err = a.edit(ctx, chatID, messageID, live+next)
+			err = s.tg.Edit(ctx, chatID, messageID, live+next)
 			if err == nil {
 				screen, changed = next, time.Now()
 			}

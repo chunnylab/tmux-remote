@@ -1,4 +1,4 @@
-package main
+package tmuxremote
 
 import (
 	"crypto/hmac"
@@ -15,7 +15,7 @@ import (
 const (
 	unlockUsage    = "ใช้แบบนี้: /unlock <รหัส 6 หลักจาก authenticator>"
 	unlockWrong    = "รหัสไม่ถูกต้อง"
-	unlockNoSecret = "ยังไม่ได้ตั้งค่า TOTP_SECRET ใน ~/.config/tmux-remote/.env"
+	unlockNoSecret = "ยังไม่ได้ตั้งค่า TOTP_SECRET ใน .env"
 )
 
 const (
@@ -100,6 +100,9 @@ func totp(secret []byte, t time.Time) string {
 
 // parseTOTPSecret decodes the Base32 key from .env, ignoring spaces and padding.
 func parseTOTPSecret(v string) ([]byte, error) {
+	if strings.TrimSpace(v) == "" {
+		return nil, nil
+	}
 	v = strings.NewReplacer(" ", "", "-", "").Replace(strings.ToUpper(strings.TrimSpace(v)))
 	v = strings.TrimRight(v, "=")
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(v)

@@ -1,4 +1,4 @@
-package main
+package tmuxremote
 
 import (
 	"testing"
@@ -86,4 +86,26 @@ func wrongCode(secret []byte, now time.Time) string {
 		return "1" + code[1:]
 	}
 	return "0" + code[1:]
+}
+
+func TestParseTOTPSecret(t *testing.T) {
+	// Base32 of "12345678901234567890".
+	const key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	if got, err := parseTOTPSecret(""); err != nil || got != nil {
+		t.Fatalf("empty secret must disable /unlock, got %v %v", got, err)
+	}
+	for _, form := range []string{key, key + "=", "gezd gnbv gy3t qojq gezd gnbv gy3t qojq"} {
+		if got, err := parseTOTPSecret(form); err != nil || string(got) != "12345678901234567890" {
+			t.Fatalf("%q: got %d bytes, err %v", form, len(got), err)
+		}
+	}
+	// Padding is optional and the length need not be a multiple of 8.
+	if got, err := parseTOTPSecret(key[:26]); err != nil || len(got) != 16 {
+		t.Fatalf("unpadded key: got %d bytes, err %v", len(got), err)
+	}
+	for _, bad := range []string{"not base32!!", "GEZDGNBV"} {
+		if _, err := parseTOTPSecret(bad); err == nil {
+			t.Fatalf("%q: want error", bad)
+		}
+	}
 }
