@@ -18,10 +18,12 @@ const (
 )
 
 // Telegram has no streaming for bots: a watch edits one message in place. The
-// API documents no edit rate and answers a steady stream of edits with 429 and
-// a wait of one to two minutes, so a watch edits only when the content of the
-// pane moved, and slows down after each 429. It runs until /stop or the next
-// /watch.
+// API documents no edit rate, and the limit is not steady: on 2026-12-01 one
+// edit every two seconds hit 429 after 291 s, 291 s and 501 s in three runs,
+// with waits of 21 s to 101 s, and did not hit it in two runs of 9 and 22
+// minutes. A watch therefore edits only when the content of the pane moved,
+// waits out each 429 and edits more slowly after one. It runs until /stop or
+// the next /watch.
 var (
 	watchEvery     = 2 * time.Second
 	watchSlowest   = 10 * time.Second // edit interval after repeated 429s
