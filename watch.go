@@ -81,11 +81,12 @@ func (s *Service) runWatch(ctx context.Context, chatID int64, name string) {
 	started := time.Now()
 	screen, err := snapshot()
 	if err != nil {
-		s.tg.Send(ctx, chatID, err.Error())
+		s.tg.Send(ctx, chatID, s.cfg.StreamTopicID, err.Error())
 		return
 	}
-	messageID, err := s.tg.Send(ctx, chatID, live+screen)
+	messageID, err := s.tg.Send(ctx, chatID, s.cfg.StreamTopicID, live+screen)
 	if err != nil {
+		log.Printf("/watch send session=%s topic=%d error: %v", name, s.cfg.StreamTopicID, err)
 		return
 	}
 	defer func() {

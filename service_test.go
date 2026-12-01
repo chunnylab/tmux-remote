@@ -10,7 +10,7 @@ import (
 // refusingTelegram fails every call: nothing in these tests may reach Telegram.
 type refusingTelegram struct{}
 
-func (refusingTelegram) Send(context.Context, int64, string) (int64, error) {
+func (refusingTelegram) Send(context.Context, int64, int64, string) (int64, error) {
 	return 0, errors.New("test must not send to Telegram")
 }
 
@@ -34,6 +34,7 @@ func TestNewValidatesConfig(t *testing.T) {
 		"minutes negative":  {UnlockMinutes: -1},
 		"secret not base32": {TOTPSecret: "not base32!!"},
 		"secret too short":  {TOTPSecret: "GEZDGNBV"},
+		"topic negative":    {StreamTopicID: -1},
 	} {
 		if _, err := New(cfg, refusingTelegram{}); err == nil {
 			t.Fatalf("%s: want error", name)
@@ -69,7 +70,20 @@ func TestHandleClaimsOnlyItsOwnCommands(t *testing.T) {
 			t.Fatalf("%q: must be claimed with a reply, got %q %v", text, reply, handled)
 		}
 	}
+	if strings.Contains(s.Help(), "monitor") {
+		t.Fatalf("help must not mention a topic when none is set: %q", s.Help())
+	}
 	if !strings.Contains(s.Help(), "agy, claude") || !strings.Contains(s.Help(), "/watch <session>") {
+		t.Fatalf("help: %q", s.Help())
+	}
+}
+
+func TestHelpPointsToTheStreamTopic(t *testing.T) {
+	s, err := New(Config{StreamTopicID: 20978}, refusingTelegram{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(s.Help(), "topic \"monitor\"") {
 		t.Fatalf("help: %q", s.Help())
 	}
 }

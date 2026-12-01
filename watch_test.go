@@ -18,8 +18,8 @@ func fastWatch(t *testing.T) {
 // listTelegram records every send and edit in place of the Telegram API.
 type listTelegram struct{ ops *[]string }
 
-func (tg listTelegram) Send(_ context.Context, _ int64, text string) (int64, error) {
-	*tg.ops = append(*tg.ops, "send "+text)
+func (tg listTelegram) Send(_ context.Context, _, threadID int64, text string) (int64, error) {
+	*tg.ops = append(*tg.ops, fmt.Sprintf("send %d %s", threadID, text))
 	return 7, nil
 }
 
@@ -33,7 +33,8 @@ func TestWatchEditsOnlyWhenTheScreenChanges(t *testing.T) {
 	screens := []string{"A", "A", "B", "C"}
 	var ops []string
 	s := &Service{
-		tg: listTelegram{&ops},
+		cfg: Config{StreamTopicID: 20978},
+		tg:  listTelegram{&ops},
 		Tmux: func(_ context.Context, argv ...string) (string, error) {
 			if argv[0] != "capture-pane" || argv[4] != "a440" {
 				t.Errorf("unexpected tmux call %v", argv)
@@ -49,7 +50,7 @@ func TestWatchEditsOnlyWhenTheScreenChanges(t *testing.T) {
 	s.runWatch(context.Background(), 1, "a440")
 
 	live, stopped := fmt.Sprintf(watchLiveHeader, "a440"), fmt.Sprintf(watchStoppedHeader, "a440")
-	want := []string{"send " + live + "A", "edit 7 " + live + "B", "edit 7 " + live + "C", "edit 7 " + stopped + "C"}
+	want := []string{"send 20978 " + live + "A", "edit 7 " + live + "B", "edit 7 " + live + "C", "edit 7 " + stopped + "C"}
 	if strings.Join(ops, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(ops, "\n"), strings.Join(want, "\n"))
 	}
@@ -58,7 +59,9 @@ func TestWatchEditsOnlyWhenTheScreenChanges(t *testing.T) {
 // channelTelegram reports each edited text on a channel.
 type channelTelegram struct{ edits chan string }
 
-func (tg channelTelegram) Send(context.Context, int64, string) (int64, error) { return 7, nil }
+func (tg channelTelegram) Send(context.Context, int64, int64, string) (int64, error) {
+	return 7, nil
+}
 
 func (tg channelTelegram) Edit(_ context.Context, _, _ int64, text string) error {
 	tg.edits <- text

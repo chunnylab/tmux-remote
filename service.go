@@ -16,8 +16,9 @@ import (
 
 // Telegram is the small part of the Telegram Bot API /watch needs.
 type Telegram interface {
-	// Send posts one message and returns its ID.
-	Send(ctx context.Context, chatID int64, text string) (int64, error)
+	// Send posts one message and returns its ID. A non-zero threadID sends it
+	// into that topic of the chat instead of the main conversation.
+	Send(ctx context.Context, chatID, threadID int64, text string) (int64, error)
 	// Edit replaces the text of a message the bot sent.
 	Edit(ctx context.Context, chatID, messageID int64, text string) error
 }
@@ -30,6 +31,8 @@ type Config struct {
 	UnlockMinutes int
 	// TOTPSecret is the Base32 key of the user's authenticator. Empty disables /unlock.
 	TOTPSecret string
+	// StreamTopicID is the topic /watch posts into. Zero means the main conversation.
+	StreamTopicID int64
 }
 
 // Service handles the tmux commands of one Telegram bot.
@@ -54,6 +57,9 @@ func New(cfg Config, tg Telegram) (*Service, error) {
 	}
 	if cfg.UnlockMinutes < 1 || cfg.UnlockMinutes > 120 {
 		return nil, fmt.Errorf("UNLOCK_MINUTES ต้องเป็น 1-120")
+	}
+	if cfg.StreamTopicID < 0 {
+		return nil, fmt.Errorf("WATCH_TOPIC_ID ต้องเป็นตัวเลขบวก")
 	}
 	secret, err := parseTOTPSecret(cfg.TOTPSecret)
 	if err != nil {
@@ -101,6 +107,14 @@ func (s *Service) Handle(ctx context.Context, chatID int64, text string) (reply 
 	return "", false
 }
 
+// streamNote tells where /watch shows the screen when a topic is set up.
+func streamNote(topicID int64) string {
+	if topicID == 0 {
+		return ""
+	}
+	return "\n\n/watch แสดงจอใน topic \"monitor\" เปิดจากแถบด้านข้างของแชท"
+}
+
 // Help returns the command lines for the host's /help.
 func (s *Service) Help() string {
 	programs := append([]string(nil), s.cfg.AgentPrograms...)
@@ -112,5 +126,6 @@ func (s *Service) Help() string {
 		"/say <session> <ข้อความ> - พิมพ์ข้อความลงใน session นั้นแล้ว Enter\n" +
 		fmt.Sprintf("  พิมพ์ลง %s ได้เลย ส่วน terminal หรือโปรแกรมอื่นต้องปลดล็อกก่อน\n", strings.Join(programs, ", ")) +
 		fmt.Sprintf("/unlock <รหัส 6 หลักจาก authenticator> - อนุญาตให้พิมพ์ลง terminal ได้ %d นาที\n", s.cfg.UnlockMinutes) +
-		"/lock - ล็อกกลับทันที"
+		"/lock - ล็อกกลับทันที" +
+		streamNote(s.cfg.StreamTopicID)
 }

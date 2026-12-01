@@ -20,6 +20,8 @@
 
 `/watch` ส่งข้อความเดียวแล้วแก้เนื้อหาในข้อความเดิมทุก 2 วินาทีเมื่อจอเปลี่ยน Telegram ไม่มีการ stream สำหรับบอท จอจึงมาถึงช้ากว่าจริงราว 2 วินาที เป็นข้อความธรรมดาไม่มีสี และเห็นได้ครั้งละ session เดียว การดูหยุดเองเมื่อจอนิ่ง 60 วินาทีหรือครบ 10 นาที และข้อความจะเปลี่ยนหัวเป็น "หยุดดู" เมื่อจบ
 
+ถ้า host ตั้ง `StreamTopicID` จอจะแสดงใน topic นั้นของแชท ไม่ใช่ในบทสนทนาหลัก การพิมพ์คำสั่งระหว่างดูจึงไม่ดันจอหลุดจากสายตา การใช้ topic ในแชทส่วนตัวกับบอทต้องเปิด topic mode ของบอทด้วย `setMySettings` และสร้าง topic ด้วย `createForumTopic` ก่อน
+
 ## ความปลอดภัย
 
 - **`/say` คือการพิมพ์บนคีย์บอร์ดของเครื่องนี้:** ใครคุมบัญชี Telegram ที่ host อนุญาตได้ คนนั้นสั่ง Claude Code ได้
@@ -37,6 +39,7 @@ service, err := tmuxremote.New(tmuxremote.Config{
     AgentPrograms: []string{"claude", "agy"},
     UnlockMinutes: 10,
     TOTPSecret:    os.Getenv("TOTP_SECRET"),
+    StreamTopicID: 20978,
 }, host) // host ต้องมี Send และ Edit ตาม interface Telegram
 ```
 
