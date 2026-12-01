@@ -5,15 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func fastWatch(t *testing.T) {
 	t.Helper()
-	oldEvery, oldGiveUp, oldSecond := watchEvery, watchGiveUp, watchSecond
-	t.Cleanup(func() { watchEvery, watchGiveUp, watchSecond = oldEvery, oldGiveUp, oldSecond })
-	watchEvery, watchGiveUp, watchSecond = 2*time.Millisecond, 40*time.Millisecond, time.Millisecond
+	oldEvery, oldGiveUp, oldSecond, oldBeat := watchEvery, watchGiveUp, watchSecond, watchHeartbeat
+	t.Cleanup(func() {
+		watchEvery, watchGiveUp, watchSecond, watchHeartbeat = oldEvery, oldGiveUp, oldSecond, oldBeat
+	})
+	watchEvery, watchGiveUp, watchSecond, watchHeartbeat = 2*time.Millisecond, 40*time.Millisecond, time.Millisecond, 20*time.Millisecond
 }
 
 // listTelegram records every send and edit in place of the Telegram API.
@@ -72,6 +75,91 @@ func TestWatchRunsUntilStopped(t *testing.T) {
 	want := []string{"send 20978 " + live + "A", "edit 7 " + live + "B", "edit 7 " + live + "C", "edit 7 " + stopped + "C"}
 	if strings.Join(ops, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(ops, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestWatchEditsOnContentNotAnimation(t *testing.T) {
+	fastWatch(t)
+	spin, blink := "\n✽ Gesticulating… (22s · ↓ 1.6k tokens)", "● Bash(ls)"
+	// The same moment a moment later: spinner glyph, timer and marker moved.
+	if a, b := quiet(spin+"\n"+blink), quiet("\n✻ Reticulating… (23s · ↓ 1.7k tokens · thought for 3s)\n  Bash(ls)"); a != b {
+		t.Fatalf("animation must not count as a change:\n%q\n%q", a, b)
+	}
+	if quiet("out 1"+spin) == quiet("out 2"+spin) {
+		t.Fatal("new output must count as a change")
+	}
+
+	// anim differs from start in animation only. next arrives once the test has
+	// seen the heartbeat refresh of anim, so nothing depends on tick timing.
+	spin2, blink2 := "\n✻ Reticulating… (23s · ↓ 1.7k tokens)", "  Bash(ls)"
+	start := "start" + spin + "\n" + blink
+	anim := "start" + spin2 + "\n" + blink2
+	next := "next" + spin2 + "\n" + blink
+	var sent, moved atomic.Bool
+	ops := make(chan string, 16)
+	s := &Service{
+		tg: chanTelegram{ops},
+		Tmux: func(_ context.Context, argv ...string) (string, error) {
+			switch {
+			case moved.Load():
+				return next, nil
+			case sent.Load():
+				return anim, nil
+			}
+			return start, nil
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); s.runWatch(ctx, 1, "a440") }()
+
+	live, stopped := fmt.Sprintf(watchLiveHeader, "a440"), fmt.Sprintf(watchStoppedHeader, "a440")
+	nextOp := func(want string) {
+		t.Helper()
+		select {
+		case got := <-ops:
+			if got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("watch did not produce %q", want)
+		}
+	}
+	nextOp("send 0 " + live + start)
+	sent.Store(true)
+	nextOp("edit 7 " + live + anim) // heartbeat refresh, because nothing but animation moved
+	moved.Store(true)
+	nextOp("edit 7 " + live + next)
+	cancel()
+	<-done
+	nextOp("edit 7 " + stopped + next)
+}
+
+// chanTelegram reports every send and edit on a channel.
+type chanTelegram struct{ ops chan<- string }
+
+func (tg chanTelegram) Send(_ context.Context, _, threadID int64, text string) (int64, error) {
+	tg.ops <- "send " + fmt.Sprint(threadID) + " " + text
+	return 7, nil
+}
+
+func (tg chanTelegram) Edit(_ context.Context, _, id int64, text string) error {
+	tg.ops <- "edit " + fmt.Sprint(id) + " " + text
+	return nil
+}
+
+func TestPace(t *testing.T) {
+	for _, tc := range []struct{ interval, since, want time.Duration }{
+		{2 * time.Second, 0, 3 * time.Second},                // just limited
+		{10 * time.Second, 0, 10 * time.Second},              // slowest
+		{5 * time.Second, 5 * time.Minute, 5 * time.Second},  // limited recently
+		{10 * time.Second, 31 * time.Minute, 6666666666},     // calm long enough to ease back
+		{2 * time.Second, 31 * time.Minute, 2 * time.Second}, // already at the base rate
+	} {
+		if got := pace(tc.interval, tc.since); got-tc.want > time.Millisecond || tc.want-got > time.Millisecond {
+			t.Fatalf("pace(%s, %s) = %s, want %s", tc.interval, tc.since, got, tc.want)
+		}
 	}
 }
 

@@ -18,25 +18,57 @@ const (
 )
 
 // Telegram has no streaming for bots: a watch edits one message in place. The
-// API documents no edit rate, so this stays at one edit every two seconds and
-// only when the screen changed. A watch runs until /stop or the next /watch.
+// API documents no edit rate and answers a steady stream of edits with 429 and
+// a wait of one to two minutes, so a watch edits only when the content of the
+// pane moved, and slows down after each 429. It runs until /stop or the next
+// /watch.
 var (
-	watchEvery  = 2 * time.Second
-	watchGiveUp = 5 * time.Minute // of failed ticks in a row, tmux or Telegram
-	watchSecond = time.Second     // the unit of retry_after
+	watchEvery     = 2 * time.Second
+	watchSlowest   = 10 * time.Second // edit interval after repeated 429s
+	watchCalm      = 30 * time.Minute // without a 429, after which the interval eases back
+	watchHeartbeat = 30 * time.Second // refresh of a screen whose only changes are animation
+	watchGiveUp    = 5 * time.Minute  // of failed ticks in a row, tmux or Telegram
+	watchSecond    = time.Second      // the unit of retry_after
 )
 
 // Telegram answers 429 with the number of seconds to wait inside the body.
 var retryAfterRe = regexp.MustCompile(`"retry_after":(\d+)`)
 
-// call runs one Telegram request, waiting out the 429 it names. Other errors
-// and a third 429 are returned to the caller.
-func (s *Service) call(ctx context.Context, do func() error) error {
+// Claude Code redraws its status line (spinner, elapsed time, token count)
+// several times a second and blinks a marker in front of the running tool.
+// quiet removes both, so two captures that differ only in animation compare
+// equal.
+var (
+	statusLineRe = regexp.MustCompile(`(?m)^[^\pL\pN\s]{1,3} \pL[^\n]*… \([^\n]*\ds[^\n]*\)$`)
+	blinkRe      = regexp.MustCompile(`(?m)^[ ●\t]+`)
+)
+
+func quiet(screen string) string {
+	return blinkRe.ReplaceAllString(statusLineRe.ReplaceAllString(screen, "…"), "")
+}
+
+// pace is the edit interval for the next tick. sinceLimit is zero right after
+// Telegram asked for a wait, and the time since the last such request otherwise.
+// ponytail: the limit is not documented, so this guesses at it; measure and
+// set a fixed interval if Telegram publishes one.
+func pace(interval time.Duration, sinceLimit time.Duration) time.Duration {
+	switch {
+	case sinceLimit == 0:
+		return min(interval*3/2, watchSlowest)
+	case sinceLimit > watchCalm && interval > watchEvery:
+		return max(interval*2/3, watchEvery)
+	}
+	return interval
+}
+
+// call runs one Telegram request, waiting out the 429 it names. It returns how
+// many of those waits it took. Other errors and a third 429 go to the caller.
+func (s *Service) call(ctx context.Context, do func() error) (waits int, err error) {
 	for tries := 0; ; tries++ {
 		err := do()
 		n, ok := retryAfter(err)
 		if err == nil || !ok || tries == 2 {
-			return err
+			return tries, err
 		}
 		wait := time.Duration(n+1) * watchSecond
 		log.Printf("/watch: Telegram asks to wait %s", wait)
@@ -44,7 +76,7 @@ func (s *Service) call(ctx context.Context, do func() error) error {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return tries, ctx.Err()
 		case <-timer.C:
 		}
 	}
@@ -126,7 +158,7 @@ func (s *Service) runWatch(ctx context.Context, chatID int64, name string) {
 		return
 	}
 	var messageID int64
-	err = s.call(ctx, func() error {
+	_, err = s.call(ctx, func() error {
 		var err error
 		messageID, err = s.tg.Send(ctx, chatID, s.cfg.StreamTopicID, live+screen)
 		return err
@@ -138,7 +170,7 @@ func (s *Service) runWatch(ctx context.Context, chatID int64, name string) {
 	defer func() {
 		// ctx is cancelled by now, so the final edit needs its own. It marks the
 		// message as finished: nothing will change it again.
-		err := s.call(context.Background(), func() error {
+		_, err := s.call(context.Background(), func() error {
 			return s.tg.Edit(context.Background(), chatID, messageID, stopped+screen)
 		})
 		if err != nil {
@@ -148,6 +180,8 @@ func (s *Service) runWatch(ctx context.Context, chatID int64, name string) {
 
 	ticker := time.NewTicker(watchEvery)
 	defer ticker.Stop()
+	interval, shown, key := watchEvery, time.Now(), quiet(screen)
+	var limited time.Time     // the last 429, zero until the first one
 	var failedSince time.Time // start of the current run of failed ticks
 	for {
 		select {
@@ -155,12 +189,29 @@ func (s *Service) runWatch(ctx context.Context, chatID int64, name string) {
 			return
 		case <-ticker.C:
 		}
+		if slowed := pace(interval, time.Since(limited)); slowed != interval {
+			interval = slowed
+			ticker.Reset(interval)
+			log.Printf("/watch session=%s: editing every %s", name, interval)
+		}
 		next, err := snapshot()
 		if err == nil && next != screen {
-			err = s.call(ctx, func() error { return s.tg.Edit(ctx, chatID, messageID, live+next) })
+			// Animation alone is refreshed on the heartbeat, so that a long
+			// wait still shows a moving timer.
+			now := time.Now()
+			if nextKey := quiet(next); nextKey != key || now.Sub(shown) >= watchHeartbeat {
+				var waits int
+				waits, err = s.call(ctx, func() error { return s.tg.Edit(ctx, chatID, messageID, live+next) })
+				if err == nil {
+					if waits > 0 {
+						limited = now
+					}
+					screen, shown, key = next, now, nextKey
+				}
+			}
 		}
 		if err == nil {
-			screen, failedSince = next, time.Time{}
+			failedSince = time.Time{}
 			continue
 		}
 		log.Printf("/watch session=%s error: %v", name, err)
