@@ -2,6 +2,7 @@ package tmuxremote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,9 +11,9 @@ import (
 
 func fastWatch(t *testing.T) {
 	t.Helper()
-	oldEvery, oldIdle, oldMax := watchEvery, watchIdle, watchMax
-	t.Cleanup(func() { watchEvery, watchIdle, watchMax = oldEvery, oldIdle, oldMax })
-	watchEvery, watchIdle, watchMax = 2*time.Millisecond, 30*time.Millisecond, time.Second
+	oldEvery, oldGiveUp, oldSecond := watchEvery, watchGiveUp, watchSecond
+	t.Cleanup(func() { watchEvery, watchGiveUp, watchSecond = oldEvery, oldGiveUp, oldSecond })
+	watchEvery, watchGiveUp, watchSecond = 2*time.Millisecond, 40*time.Millisecond, time.Millisecond
 }
 
 // listTelegram records every send and edit in place of the Telegram API.
@@ -28,13 +29,29 @@ func (tg listTelegram) Edit(_ context.Context, _, id int64, text string) error {
 	return nil
 }
 
-func TestWatchEditsOnlyWhenTheScreenChanges(t *testing.T) {
+// rateLimitedTelegram answers the first `left` edits with Telegram's 429 body.
+type rateLimitedTelegram struct {
+	listTelegram
+	left int
+}
+
+func (tg *rateLimitedTelegram) Edit(ctx context.Context, _, id int64, text string) error {
+	if tg.left > 0 {
+		tg.left--
+		return errors.New(`telegram editMessageText HTTP 429: {"ok":false,"parameters":{"retry_after":3}}`)
+	}
+	return tg.listTelegram.Edit(ctx, 0, id, text)
+}
+
+func TestWatchRunsUntilStopped(t *testing.T) {
 	fastWatch(t)
 	screens := []string{"A", "A", "B", "C"}
 	var ops []string
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	s := &Service{
 		cfg: Config{StreamTopicID: 20978},
-		tg:  listTelegram{&ops},
+		tg:  &rateLimitedTelegram{listTelegram{&ops}, 1},
 		Tmux: func(_ context.Context, argv ...string) (string, error) {
 			if argv[0] != "capture-pane" || argv[4] != "a440" {
 				t.Errorf("unexpected tmux call %v", argv)
@@ -42,17 +59,45 @@ func TestWatchEditsOnlyWhenTheScreenChanges(t *testing.T) {
 			screen := screens[0]
 			if len(screens) > 1 {
 				screens = screens[1:]
+			} else {
+				cancel() // stands in for /stop once the screen has settled on C
 			}
 			return screen, nil
 		},
 	}
 
-	s.runWatch(context.Background(), 1, "a440")
+	s.runWatch(ctx, 1, "a440")
 
 	live, stopped := fmt.Sprintf(watchLiveHeader, "a440"), fmt.Sprintf(watchStoppedHeader, "a440")
 	want := []string{"send 20978 " + live + "A", "edit 7 " + live + "B", "edit 7 " + live + "C", "edit 7 " + stopped + "C"}
 	if strings.Join(ops, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got:\n%s\nwant:\n%s", strings.Join(ops, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestWatchGivesUpOnlyAfterFailuresLast(t *testing.T) {
+	fastWatch(t)
+	var ops []string
+	fails := 0
+	s := &Service{
+		tg: &rateLimitedTelegram{listTelegram{&ops}, 0},
+		Tmux: func(_ context.Context, argv ...string) (string, error) {
+			if argv[4] == "a440" && fails > 0 {
+				fails++
+				return "", errors.New("tmux error: can't find session: a440")
+			}
+			fails = 1
+			return "A", nil
+		},
+	}
+
+	s.runWatch(context.Background(), 1, "a440")
+
+	if len(ops) != 2 || !strings.HasPrefix(ops[1], "edit 7 "+fmt.Sprintf(watchStoppedHeader, "a440")) {
+		t.Fatalf("a dead session must still end with a stopped message, got %q", ops)
+	}
+	if fails <= 6 {
+		t.Fatalf("a short outage must not end the watch, it stopped after %d failed ticks", fails)
 	}
 }
 

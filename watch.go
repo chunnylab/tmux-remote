@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,12 +19,48 @@ const (
 
 // Telegram has no streaming for bots: a watch edits one message in place. The
 // API documents no edit rate, so this stays at one edit every two seconds and
-// only when the screen changed.
+// only when the screen changed. A watch runs until /stop or the next /watch.
 var (
-	watchEvery = 2 * time.Second
-	watchIdle  = 60 * time.Second
-	watchMax   = 10 * time.Minute
+	watchEvery  = 2 * time.Second
+	watchGiveUp = 5 * time.Minute // of failed ticks in a row, tmux or Telegram
+	watchSecond = time.Second     // the unit of retry_after
 )
+
+// Telegram answers 429 with the number of seconds to wait inside the body.
+var retryAfterRe = regexp.MustCompile(`"retry_after":(\d+)`)
+
+// call runs one Telegram request, waiting out the 429 it names. Other errors
+// and a third 429 are returned to the caller.
+func (s *Service) call(ctx context.Context, do func() error) error {
+	for tries := 0; ; tries++ {
+		err := do()
+		n, ok := retryAfter(err)
+		if err == nil || !ok || tries == 2 {
+			return err
+		}
+		wait := time.Duration(n+1) * watchSecond
+		log.Printf("/watch: Telegram asks to wait %s", wait)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func retryAfter(err error) (int, bool) {
+	if err == nil {
+		return 0, false
+	}
+	if m := retryAfterRe.FindStringSubmatch(err.Error()); len(m) == 2 {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
 
 // watcher owns the single running watch. Starting a new one replaces the old.
 type watcher struct {
@@ -78,13 +116,17 @@ func (s *Service) runWatch(ctx context.Context, chatID int64, name string) {
 		return tidyPane(out, 3800), nil
 	}
 
-	started := time.Now()
 	screen, err := snapshot()
 	if err != nil {
 		s.tg.Send(ctx, chatID, s.cfg.StreamTopicID, err.Error())
 		return
 	}
-	messageID, err := s.tg.Send(ctx, chatID, s.cfg.StreamTopicID, live+screen)
+	var messageID int64
+	err = s.call(ctx, func() error {
+		var err error
+		messageID, err = s.tg.Send(ctx, chatID, s.cfg.StreamTopicID, live+screen)
+		return err
+	})
 	if err != nil {
 		log.Printf("/watch send session=%s topic=%d error: %v", name, s.cfg.StreamTopicID, err)
 		return
@@ -92,36 +134,38 @@ func (s *Service) runWatch(ctx context.Context, chatID int64, name string) {
 	defer func() {
 		// ctx is cancelled by now, so the final edit needs its own. It marks the
 		// message as finished: nothing will change it again.
-		if err := s.tg.Edit(context.Background(), chatID, messageID, stopped+screen); err != nil {
+		err := s.call(context.Background(), func() error {
+			return s.tg.Edit(context.Background(), chatID, messageID, stopped+screen)
+		})
+		if err != nil {
 			log.Printf("/watch final edit session=%s error: %v", name, err)
 		}
 	}()
 
 	ticker := time.NewTicker(watchEvery)
 	defer ticker.Stop()
-	changed := started
-	for fails := 0; ; {
+	var failedSince time.Time // start of the current run of failed ticks
+	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
-		if time.Since(changed) > watchIdle || time.Since(started) > watchMax {
-			return
-		}
 		next, err := snapshot()
 		if err == nil && next != screen {
-			err = s.tg.Edit(ctx, chatID, messageID, live+next)
-			if err == nil {
-				screen, changed = next, time.Now()
-			}
+			err = s.call(ctx, func() error { return s.tg.Edit(ctx, chatID, messageID, live+next) })
 		}
-		// Five failed ticks in a row means Telegram or tmux is not coming back.
-		if err != nil {
-			log.Printf("/watch session=%s error: %v", name, err)
-			if fails++; fails >= 5 {
-				return
-			}
+		if err == nil {
+			screen, failedSince = next, time.Time{}
+			continue
+		}
+		log.Printf("/watch session=%s error: %v", name, err)
+		// tmux or Telegram has to be down for a while before a watch gives up.
+		if failedSince.IsZero() {
+			failedSince = time.Now()
+		}
+		if !failedSince.Add(watchGiveUp).After(time.Now()) {
+			return
 		}
 	}
 }
