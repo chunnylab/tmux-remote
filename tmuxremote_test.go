@@ -21,7 +21,7 @@ func TestParseTailAndSay(t *testing.T) {
 		}
 	}
 
-	if name, msg, err := parseSay("a440 ทำต่อ\nแล้ว รัน test"); err != nil || name != "a440" || msg != "ทำต่อ แล้ว รัน test" {
+	if name, msg, err := parseSay("a440 continue\nand run test"); err != nil || name != "a440" || msg != "continue and run test" {
 		t.Fatalf("/say: %q %q %v", name, msg, err)
 	}
 	if _, msg, err := parseSay("a440 -x hi"); err != nil || msg != "-x hi" {
@@ -38,10 +38,10 @@ func TestTidyPane(t *testing.T) {
 	if got := tidyPane("  a  \t\n  b   \n\n\n", 3900); got != "  a\n  b" {
 		t.Fatalf("got %q", got)
 	}
-	if got := tidyPane("   \n\n", 3900); got != "(จอว่าง)" {
+	if got := tidyPane("   \n\n", 3900); got != "(empty screen)" {
 		t.Fatalf("blank pane: got %q", got)
 	}
-	if got := tidyPane(strings.Repeat("x", 100)+"END", 60); got != "(แสดงเฉพาะท้ายจอ)\n"+strings.Repeat("x", 17)+"END" {
+	if got := tidyPane(strings.Repeat("x", 100)+"END", 60); got != "(showing end of screen)\n"+strings.Repeat("x", 17)+"END" {
 		t.Fatalf("tail cut: got %q", got)
 	}
 }
@@ -78,8 +78,8 @@ func TestSayGuardAndSequence(t *testing.T) {
 		unlock     *unlockState
 		wantRefuse string
 	}{
-		{"shell locked", "bash", locked, "ไม่ส่ง"},
-		{"other program locked", "btop", locked, "ไม่ส่ง"},
+		{"shell locked", "bash", locked, "not sent"},
+		{"other program locked", "btop", locked, "not sent"},
 		{"shell unlocked", "bash", unlocked, ""},
 		{"agent needs no unlock", "claude", locked, ""},
 	}
@@ -87,7 +87,7 @@ func TestSayGuardAndSequence(t *testing.T) {
 		run, calls := fakeTmux(tc.prog)
 		s := &Service{agents: agents, cfg: Config{UnlockMinutes: 10}, Tmux: run, unlock: tc.unlock}
 		reply := s.say(context.Background(), "main echo hi", false)
-		if tc.wantRefuse == "" && !strings.HasPrefix(reply, "ส่งแล้ว") {
+		if tc.wantRefuse == "" && !strings.HasPrefix(reply, "sent") {
 			t.Fatalf("%s: want sent, got %q", tc.name, reply)
 		}
 		if tc.wantRefuse != "" {

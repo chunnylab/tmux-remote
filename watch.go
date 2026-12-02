@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	watchLiveHeader    = "▶ กำลังดู %s (หยุดด้วย /stop)\n\n"
-	watchStoppedHeader = "⏹ หยุดดู %s แล้ว\n\n"
+	watchLiveHeader    = "▶ Watching %s (send /stop to stop)\n\n"
+	watchStoppedHeader = "⏹ Stopped watching %s\n\n"
 )
 
 // Telegram has no streaming for bots: a watch edits one message in place. The
@@ -145,7 +145,7 @@ func (w *watcher) stop() {
 func (s *Service) watch(ctx context.Context, chatID, threadID int64, arg string) error {
 	name := strings.TrimSpace(arg)
 	if !tmuxSessionRe.MatchString(name) {
-		return errors.New("ใช้แบบนี้: /watch <session>")
+		return errors.New("usage: /watch <session>")
 	}
 	if _, err := s.Tmux(ctx, "has-session", "-t", "="+name); err != nil {
 		return err

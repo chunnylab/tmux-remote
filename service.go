@@ -65,10 +65,10 @@ func New(cfg Config, tg Telegram) (*Service, error) {
 		cfg.UnlockMinutes = 10
 	}
 	if cfg.UnlockMinutes < 1 || cfg.UnlockMinutes > 120 {
-		return nil, fmt.Errorf("UNLOCK_MINUTES ต้องเป็น 1-120")
+		return nil, fmt.Errorf("UNLOCK_MINUTES must be 1-120")
 	}
 	if cfg.StreamTopicID < 0 {
-		return nil, fmt.Errorf("WATCH_TOPIC_ID ต้องเป็นตัวเลขบวก")
+		return nil, fmt.Errorf("WATCH_TOPIC_ID must be a positive number")
 	}
 	secret, err := parseTOTPSecret(cfg.TOTPSecret)
 	if err != nil {
@@ -139,7 +139,7 @@ func (s *Service) command(ctx context.Context, chatID, threadID int64, text stri
 		return "", true
 	case "/stop":
 		s.watcher.stop()
-		return "หยุดดูแล้ว", true
+		return "stopped watching", true
 	case "/say":
 		// A topic that shows the screen needs no confirmation: the result is on it.
 		return s.say(ctx, arg, live), true
@@ -147,7 +147,7 @@ func (s *Service) command(ctx context.Context, chatID, threadID int64, text stri
 		return s.unlock.tryUnlock(arg, time.Now(), s.cfg.UnlockMinutes), true
 	case "/lock":
 		s.unlock.lock()
-		return "ล็อกแล้ว การพิมพ์ลง terminal ต้องใช้ /unlock อีกครั้ง", true
+		return "locked; terminal input requires /unlock again", true
 	}
 	return "", false
 }
@@ -173,20 +173,20 @@ func streamNote(topicID int64) string {
 	if topicID == 0 {
 		return ""
 	}
-	return "\n\nใน topic ที่ /watch แสดงจอ ข้อความที่ไม่ขึ้นต้นด้วย / และ /say ที่ไม่ระบุ session จะเข้า session ที่ดูอยู่ และบอทจะลบข้อความที่พิมพ์เพื่อให้จออยู่ล่างสุด"
+	return "\n\nInside the topic where /watch shows the screen, plain text without / and /say without a session go to the active session, and the bot deletes your sent messages so the screen stays at the bottom."
 }
 
 // Help returns the command lines for the host's /help.
 func (s *Service) Help() string {
 	programs := append([]string(nil), s.cfg.AgentPrograms...)
 	sort.Strings(programs)
-	return "/ls - แสดง tmux session ทั้งหมด\n" +
-		"/tail <session> [จำนวนบรรทัด 1-300] - อ่านจอของ session นั้น (ค่าเริ่มต้น 80)\n" +
-		"/watch <session> - ดูจอของ session นั้นแบบอัปเดตต่อเนื่อง\n" +
-		"/stop - หยุดดู\n" +
-		"/say <session> <ข้อความ> - พิมพ์ข้อความลงใน session นั้นแล้ว Enter\n" +
-		fmt.Sprintf("  พิมพ์ลง %s ได้เลย ส่วน terminal หรือโปรแกรมอื่นต้องปลดล็อกก่อน\n", strings.Join(programs, ", ")) +
-		fmt.Sprintf("/unlock <รหัส 6 หลักจาก authenticator> - อนุญาตให้พิมพ์ลง terminal ได้ %d นาที\n", s.cfg.UnlockMinutes) +
-		"/lock - ล็อกกลับทันที" +
+	return "/ls - list all tmux sessions\n" +
+		"/tail <session> [lines 1-300] - capture the screen of a session (default 80)\n" +
+		"/watch <session> - stream a session screen continuously\n" +
+		"/stop - stop watching\n" +
+		"/say <session> <message> - type a message into a session and press Enter\n" +
+		fmt.Sprintf("  %s can be typed into directly; shells and other programs require /unlock first\n", strings.Join(programs, ", ")) +
+		fmt.Sprintf("/unlock <6-digit authenticator code> - allow typing into terminal panes for %d minutes\n", s.cfg.UnlockMinutes) +
+		"/lock - lock terminal input immediately" +
 		streamNote(s.cfg.StreamTopicID)
 }

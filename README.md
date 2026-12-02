@@ -1,42 +1,42 @@
 # tmux-remote
 
-แพ็กเกจ Go สำหรับอ่านและพิมพ์ลง tmux session ของเครื่องนี้ผ่าน Telegram เพื่อตามงานที่รันอยู่ใน Claude Code จากโทรศัพท์ โดยไม่ต้องเปิด SSH หรือ tmux บนโทรศัพท์
+A Go library for reading and typing into local tmux sessions over Telegram, so you can monitor and steer Claude Code work from your phone without opening SSH or tmux.
 
-มันเป็นไลบรารี ไม่ใช่โปรแกรมที่รันเอง bot หนึ่งตัวมีได้โปรแกรมเดียวที่อ่านข้อความ hermes-agent จึงเป็นผู้รับข้อความจาก bot แล้วส่งคำสั่งต่อมาที่นี่ ไม่มี AI อยู่ในเส้นทาง คำสั่งแต่ละตัวเป็นขั้น tmux ตายตัว
+It is a library, not a standalone daemon. Only one process may poll a Telegram bot token, so your bot host (for example `hermes-agent`) receives updates from Telegram and forwards tmux commands here. There is no AI in the path; each command runs fixed tmux steps.
 
-## คำสั่ง
+## Commands
 
-| คำสั่ง | ทำอะไร |
+| Command | Action |
 |---|---|
-| `/ls` | แสดง session, โปรแกรมที่รันอยู่ และโฟลเดอร์ |
-| `/tail <session> [บรรทัด 1-300]` | อ่านจอของ session นั้น (ค่าเริ่มต้น 80) |
-| `/watch <session>` | ดูจอของ session นั้นแบบอัปเดตต่อเนื่อง |
-| `/stop` | หยุดดู |
-| `/say <session> <ข้อความ>` | พิมพ์ข้อความแล้วกด Enter |
-| `/unlock <รหัส 6 หลัก>` | อนุญาตให้ `/say` พิมพ์ลง terminal ได้ตามจำนวนนาทีที่ตั้ง |
-| `/lock` | ล็อกกลับทันที |
+| `/ls` | List active sessions, running programs, and working directories |
+| `/tail <session> [lines 1-300]` | Capture the screen of a session (default 80 lines) |
+| `/watch <session>` | Stream a session screen continuously by editing one message |
+| `/stop` | Stop watching |
+| `/say <session> <message>` | Type a single-line message into a session and press Enter |
+| `/unlock <6-digit code>` | Allow `/say` to type into terminal panes for the configured duration |
+| `/lock` | Lock terminal input immediately |
 
-`/say` รับข้อความบรรทัดเดียว ถ้ามีขึ้นบรรทัดใหม่ระบบจะรวมเป็นช่องว่าง
+`/say` sends a single line; newlines in the input are collapsed into spaces.
 
-`/watch` ส่งข้อความเดียวแล้วแก้เนื้อหาในข้อความเดิมทุก 2 วินาทีเมื่อเนื้อหาบนจอเปลี่ยน ส่วนภาพเคลื่อนไหวของ Claude Code ได้แก่ spinner เวลา และตัวกะพริบหน้าคำสั่งที่กำลังรัน ไม่นับเป็นการเปลี่ยน จอจะรีเฟรชภาพเหล่านี้ทุก 30 วินาที Telegram ไม่มีการ stream สำหรับบอท จอจึงมาถึงช้ากว่าจริงราว 2 วินาที เป็นข้อความธรรมดาไม่มีสี และเห็นได้ครั้งละ session เดียว การดูไม่มีกำหนดเวลา มันจบเมื่อส่ง `/stop` หรือเริ่ม `/watch` ตัวใหม่ หรือเมื่อ tmux หรือ Telegram ผิดพลาดติดกันนาน 5 นาที และข้อความจะเปลี่ยนหัวเป็น "หยุดดู" เมื่อจบ
+`/watch` posts one message and edits it every 2 seconds when the screen changes. Claude Code animations (the status spinner, elapsed time, and blinking cursor in front of the active tool) do not trigger immediate edits and instead refresh every 30 seconds. Telegram has no bot streaming API, so the view trails reality by roughly 2 seconds, renders as plain uncolored text, and watches one session at a time. Watching continues until `/stop`, another `/watch`, or 5 consecutive minutes of tmux or Telegram errors, and updates the header to "Stopped watching" on exit.
 
-Telegram จำกัดจำนวนครั้งที่แก้ข้อความได้โดยไม่ได้ประกาศตัวเลข และเพดานไม่คงที่ ผมวัดด้วยการแก้ทุก 2 วินาทีในวันที่ 2026-12-01: โดน 429 หลัง 291, 291 และ 501 วินาทีในสามรอบ โดยให้รอ 21 ถึง 101 วินาที และไม่โดนเลยในอีกสองรอบที่รัน 9 และ 22 นาที ขนาดข้อความไม่ได้ทำให้ต่างกัน เมื่อโดน 429 ข้อความจะค้างตามจำนวนวินาทีที่ Telegram ให้รอ หลังจากนั้นช่วงเวลาระหว่างการแก้จะนานขึ้น 1.5 เท่า (สูงสุด 10 วินาที) และกลับเข้าใกล้ 2 วินาทีเมื่อผ่านไป 30 นาทีไม่มี 429
+Telegram enforces an undocumented, variable rate limit on message edits. Measurements on 2026-12-01 editing every 2 seconds hit HTTP 429 after 291 s, 291 s, and 501 s in three runs (requiring 21 s to 101 s backoffs) and ran without a 429 in two runs of 9 and 22 minutes; payload size made no difference. When a 429 occurs, `/watch` pauses for the requested `retry_after` window, multiplies its edit interval by 1.5x (up to 10 seconds), and eases back toward 2 seconds after 30 minutes without a 429.
 
-topic ที่แสดงจอจะผูกกับ session นั้นจนกว่าจะ `/watch` session อื่น ใน topic นี้ ข้อความที่ไม่ขึ้นต้นด้วย `/` และ `/say` ที่ไม่ระบุ session จะเข้า session ที่ผูกไว้ จึงไม่ต้องพิมพ์ชื่อ session ทุกครั้ง การผูกหายเมื่อ host รีสตาร์ท
+The topic showing the live screen binds to that session until `/watch` is called for another session. Inside that topic, plain messages (not starting with `/`) and `/say` without a session name route straight to the bound session. Bindings reset when the host restarts.
 
-ขณะที่จอกำลังแสดง บอทจะลบข้อความที่ส่งเข้าคำสั่งของแพ็กเกจนี้ใน topic นั้น และไม่ตอบยืนยันเมื่อส่งสำเร็จ เพราะผลเห็นได้บนจอ จอจึงอยู่ล่างสุดของ topic ตลอด ไม่ต้องเลื่อนขึ้นไปหา ข้อความแจ้งข้อผิดพลาดยังอยู่ หลัง `/stop` หรือเมื่อการดูจบเอง ข้อความที่พิมพ์จะไม่ถูกลบ และมีข้อความยืนยันเหมือนปกติ
+While watching is active in a topic, the bot deletes incoming commands handled by this package in that topic and skips confirmation replies because the result is already visible on the screen. This keeps the live screen as the bottom message in the topic. Error replies remain visible. After `/stop` or when watching ends, messages are no longer deleted and normal confirmations resume.
 
-ถ้า host ตั้ง `StreamTopicID` จอจะแสดงใน topic นั้นของแชท ไม่ใช่ในบทสนทนาหลัก การพิมพ์คำสั่งระหว่างดูจึงไม่ดันจอหลุดจากสายตา การใช้ topic ในแชทส่วนตัวกับบอทต้องเปิด topic mode ของบอทด้วย `setMySettings` และสร้าง topic ด้วย `createForumTopic` ก่อน
+When the host sets `StreamTopicID`, `/watch` posts into that topic instead of the main chat so commands typed elsewhere do not push the live screen out of view. Using topics in a direct chat with a bot requires enabling threaded mode via `setMySettings` and creating a topic via `createForumTopic`.
 
-## ความปลอดภัย
+## Security
 
-- **`/say` คือการพิมพ์บนคีย์บอร์ดของเครื่องนี้:** ใครคุมบัญชี Telegram ที่ host อนุญาตได้ คนนั้นสั่ง Claude Code ได้
-- **session ต้องตรงชื่อ:** `/say a4 ...` ไม่ผ่านไป session `a440` และ `/say` ออกจาก copy mode ของ pane ก่อนพิมพ์ เพราะ pane ที่อยู่ใน mode จะกลืนปุ่มที่พิมพ์
-- **terminal เปล่าต้องปลดล็อกก่อน:** `/say` พิมพ์ลงโปรแกรมใน `AgentPrograms` ได้เลย ส่วน pane อื่นต้องผ่าน `/unlock` ด้วยรหัสจาก authenticator app บนโทรศัพท์ รหัสเปลี่ยนทุก 30 วินาที และพิมพ์ผิด 5 ครั้งจะล็อก 10 นาที
-- **ทุกครั้งที่มี `/say` ถูกบันทึกลง journal ของ host:** ด้วย session, โปรแกรม และข้อความ
-- **host ต้องจำกัด chat:** แพ็กเกจนี้ไม่ตรวจว่าใครส่ง การอนุญาต chat ID เป็นหน้าที่ของ host
+- **`/say` types on your local keyboard:** Anyone controlling an allowed Telegram account on the host can type into Claude Code.
+- **Exact session matching:** `/say a4 ...` will not match session `a440`, and `/say` exits pane copy mode before sending keys so scroll mode does not swallow input.
+- **Plain terminals are locked by default:** `/say` types into programs listed in `AgentPrograms` without unlocking. Any other pane requires `/unlock` with a 6-digit TOTP code from an authenticator app (30-second window, locks for 10 minutes after 5 wrong codes).
+- **Host audit logging:** Every `/say` attempt logs the session, running program, authorization source, and message text to the host journal.
+- **Chat filtering belongs to the host:** This package trusts messages passed to `Handle`; enforce allowed Telegram chat IDs in your host process.
 
-## ใช้ในโปรเจกต์อื่น
+## Using as a library
 
 ```go
 import tmuxremote "github.com/chunnylab/tmux-remote"
@@ -46,21 +46,21 @@ service, err := tmuxremote.New(tmuxremote.Config{
     UnlockMinutes: 10,
     TOTPSecret:    os.Getenv("TOTP_SECRET"),
     StreamTopicID: 20978,
-}, host) // host ต้องมี Send และ Edit ตาม interface Telegram
+}, host) // host implements Telegram (Send, Edit, Delete)
 ```
 
-ส่งทุกข้อความที่ได้รับเข้า `service.Handle(ctx, tmuxremote.Message{...})` พร้อม chat ID, topic ที่ข้อความมาจาก (0 ถ้าเป็นบทสนทนาหลัก), message ID และข้อความ ถ้าไม่มี message ID บอทจะลบข้อความไม่ได้ ค่าที่คืนมาเป็นข้อความตอบ และค่าบอกว่าเป็นคำสั่งของแพ็กเกจนี้หรือไม่ ถ้าไม่ใช่ host ส่งข้อความนั้นต่อได้ บรรทัดของ `/help` อยู่ใน `service.Help()`
+Pass every incoming chat message to `service.Handle(ctx, tmuxremote.Message{...})` with chat ID, topic ID (0 for the main chat), message ID (0 if deletion is not supported), and text. If `handled` is false, the host handles the message itself. Command help lines are available from `service.Help()`.
 
-ติดตั้งด้วย:
+Install:
 
 ```bash
 go get github.com/chunnylab/tmux-remote@latest
 ```
 
-## ทดสอบ
+## Tests
 
 ```bash
 go test -race ./...
 ```
 
-เทสต์ไม่ต้องใช้ tmux, Telegram หรือโทรศัพท์
+The test suite mocks tmux and Telegram; no local tmux session, Telegram bot, or authenticator app is required.

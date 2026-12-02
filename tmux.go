@@ -18,7 +18,7 @@ var tmuxSessionRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 func parseTail(arg string) (name string, lines int, err error) {
 	name, n, _ := strings.Cut(strings.TrimSpace(arg), " ")
 	if !tmuxSessionRe.MatchString(name) {
-		return "", 0, errors.New("ใช้แบบนี้: /tail <session> [จำนวนบรรทัด 1-300]")
+		return "", 0, errors.New("usage: /tail <session> [lines 1-300]")
 	}
 	if lines, err = parseLines(n); err != nil {
 		return "", 0, err
@@ -33,7 +33,7 @@ func parseLines(n string) (int, error) {
 	}
 	v, err := strconv.Atoi(n)
 	if err != nil || v < 1 || v > 300 {
-		return 0, errors.New("จำนวนบรรทัดต้องเป็น 1-300")
+		return 0, errors.New("line count must be 1-300")
 	}
 	return v, nil
 }
@@ -41,7 +41,7 @@ func parseLines(n string) (int, error) {
 func parseSay(arg string) (name, msg string, err error) {
 	name, msg, _ = strings.Cut(strings.TrimSpace(arg), " ")
 	if !tmuxSessionRe.MatchString(name) || msg == "" {
-		return "", "", errors.New("ใช้แบบนี้: /say <session> <ข้อความ>")
+		return "", "", errors.New("usage: /say <session> <message>")
 	}
 	// A raw newline submits early and splits one prompt into several.
 	msg = strings.Join(strings.Fields(msg), " ")
@@ -94,7 +94,7 @@ func (s *Service) say(ctx context.Context, arg string, quiet bool) string {
 	via, ok := s.unlock.authorize(prog, s.agents, time.Now())
 	log.Printf("/say session=%s program=%s via=%s allowed=%v text=%q", name, prog, via, ok, msg)
 	if !ok {
-		return fmt.Sprintf("ไม่ส่ง: session %s กำลังรัน %s อยู่ ต้องส่ง /unlock <รหัส 6 หลัก> ก่อน (ปลดล็อกครั้งละ %d นาที)", name, prog, s.cfg.UnlockMinutes)
+		return fmt.Sprintf("not sent: session %s is running %s; send /unlock <6-digit code> first (unlock lasts %d minutes)", name, prog, s.cfg.UnlockMinutes)
 	}
 	for _, argv := range [][]string{
 		// A pane in copy mode (mouse scroll) routes keys through its own key
@@ -110,7 +110,7 @@ func (s *Service) say(ctx context.Context, arg string, quiet bool) string {
 	if quiet {
 		return ""
 	}
-	return "ส่งแล้ว ดูผลด้วย /tail " + name
+	return "sent; check output with /tail " + name
 }
 
 // tmuxOut runs one tmux command and returns its output, or tmux's own error text.
@@ -140,10 +140,10 @@ func tidyPane(s string, maxRunes int) string {
 	}
 	s = strings.Join(lines, "\n")
 	if r := []rune(s); len(r) > maxRunes {
-		s = "(แสดงเฉพาะท้ายจอ)\n" + string(r[len(r)-(maxRunes-40):])
+		s = "(showing end of screen)\n" + string(r[len(r)-(maxRunes-40):])
 	}
 	if s == "" {
-		return "(จอว่าง)"
+		return "(empty screen)"
 	}
 	return s
 }

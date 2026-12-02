@@ -13,9 +13,9 @@ import (
 )
 
 const (
-	unlockUsage    = "ใช้แบบนี้: /unlock <รหัส 6 หลักจาก authenticator>"
-	unlockWrong    = "รหัสไม่ถูกต้อง"
-	unlockNoSecret = "ยังไม่ได้ตั้งค่า TOTP_SECRET ใน .env"
+	unlockUsage    = "usage: /unlock <6-digit code from authenticator>"
+	unlockWrong    = "invalid code"
+	unlockNoSecret = "TOTP_SECRET is not set in .env"
 )
 
 const (
@@ -60,7 +60,7 @@ func (u *unlockState) tryUnlock(code string, now time.Time, minutes int) string 
 	case len(code) != 6 || strings.Trim(code, "0123456789") != "":
 		return unlockUsage
 	case now.Before(u.lockedUntil):
-		return fmt.Sprintf("พิมพ์รหัสผิดหลายครั้ง ลองใหม่ได้ใน %d นาที", int(totpLockFor.Minutes()))
+		return fmt.Sprintf("too many invalid codes; try again in %d minutes", int(totpLockFor.Minutes()))
 	}
 	// Accept the neighbouring steps so a phone with a slightly slow clock still works.
 	for step := -1; step <= 1; step++ {
@@ -84,7 +84,7 @@ func (u *unlockState) lock() {
 	u.until = time.Time{}
 }
 
-const unlockOK = "ปลดล็อกแล้ว พิมพ์ลง terminal ได้ตามเวลาที่ตั้งไว้"
+const unlockOK = "unlocked; terminal input is allowed for the configured duration"
 
 // totp returns the 6-digit RFC 6238 code (SHA1, 30 second steps) for secret at t.
 func totp(secret []byte, t time.Time) string {
@@ -107,10 +107,10 @@ func parseTOTPSecret(v string) ([]byte, error) {
 	v = strings.TrimRight(v, "=")
 	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(v)
 	if err != nil {
-		return nil, fmt.Errorf("TOTP_SECRET ไม่ใช่ Base32 ที่อ่านได้: %w", err)
+		return nil, fmt.Errorf("TOTP_SECRET is not valid Base32: %w", err)
 	}
 	if len(key) < 10 {
-		return nil, fmt.Errorf("TOTP_SECRET สั้นเกินไป (ต้องยาวอย่างน้อย 16 ตัวอักษร)")
+		return nil, fmt.Errorf("TOTP_SECRET is too short (must be at least 16 characters)")
 	}
 	return key, nil
 }

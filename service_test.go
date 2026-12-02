@@ -62,7 +62,7 @@ func TestHandleClaimsOnlyItsOwnCommands(t *testing.T) {
 	ctx := context.Background()
 
 	// Text that is not a command of this package must fall through to the host.
-	for _, text := range []string{"archive เมลโปรโมชัน", "/brief", "/status", "/logs", "/stopx", "/sayx a440 hi"} {
+	for _, text := range []string{"archive promo emails", "/brief", "/status", "/logs", "/stopx", "/sayx a440 hi"} {
 		if reply, handled := s.Handle(ctx, Message{ChatID: 1, Text: text}); handled || reply != "" {
 			t.Fatalf("%q: must not be claimed, got %q %v", text, reply, handled)
 		}
@@ -90,7 +90,7 @@ func TestHelpPointsToTheStreamTopic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(s.Help(), "จะเข้า session ที่ดูอยู่") {
+	if !strings.Contains(s.Help(), "go to the active session") {
 		t.Fatalf("help: %q", s.Help())
 	}
 }
@@ -172,7 +172,7 @@ func TestBoundTopicTypesIntoItsSession(t *testing.T) {
 		id         int64
 		text, want string
 	}{
-		{56, "สวัสดี", "สวัสดี"}, {57, "/say ลองใหม่", "ลองใหม่"}, {58, "/say notion คำสั่งเดิม", "คำสั่งเดิม"},
+		{56, "hello", "hello"}, {57, "/say retry! now", "retry! now"}, {58, "/say notion previous command", "previous command"},
 	} {
 		text, want := c.text, c.want
 		typedSince()
@@ -188,7 +188,7 @@ func TestBoundTopicTypesIntoItsSession(t *testing.T) {
 	}
 
 	// Once the screen is off, typing still goes to the session but is kept and answered.
-	if reply, handled := in(20978, 59, "/stop"); !handled || !strings.HasPrefix(reply, "หยุดดู") {
+	if reply, handled := in(20978, 59, "/stop"); !handled || !strings.HasPrefix(reply, "stopped watching") {
 		t.Fatalf("/stop: got %q %v", reply, handled)
 	}
 	if got := tg.deletedSoFar(); got != "[55 56 57 58]" {
@@ -203,12 +203,12 @@ func TestBoundTopicTypesIntoItsSession(t *testing.T) {
 			t.Fatal("the watch did not end after /stop")
 		}
 	}
-	if reply, handled := in(20978, 60, "สวัสดีอีกครั้ง"); !handled || !strings.HasPrefix(reply, "ส่งแล้ว") {
+	if reply, handled := in(20978, 60, "hello again"); !handled || !strings.HasPrefix(reply, "sent") {
 		t.Fatalf("after /stop: got %q %v", reply, handled)
 	}
 
 	// Outside the topic nothing changes: the host still gets these.
-	for _, text := range []string{"สวัสดี", "/brief"} {
+	for _, text := range []string{"hello", "/brief"} {
 		if reply, handled := in(0, 61, text); handled || reply != "" {
 			t.Fatalf("main conversation %q: must fall through to the host, got %q %v", text, reply, handled)
 		}
